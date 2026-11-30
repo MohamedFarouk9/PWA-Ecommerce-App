@@ -2,7 +2,7 @@
 
 > **Project:** PWA E-Commerce Platform (Laravel + React + Python `scikit-learn` + FastAPI + Redis)  
 > **Feature #1 of ML Roadmap:** Personalized Hybrid Product Recommendations  
-> **Current Status:** Stage 2 Complete (Model trained on **552 real products** & **1,680 clean multi-item orders / 5,038 order lines**, **99.1%** co-purchase coverage)
+> **Current Status:** **Stage 3 Complete** (Model trained on **552 real products** & **1,680 clean multi-item orders / 5,038 order lines**, **99.1%** co-purchase coverage, **Diversity Re-Ranking** live, **FastAPI `:8001`** live, and **Laravel `RecommendationService` + SQL fallback** wired)
 
 ---
 
@@ -148,8 +148,17 @@ In our very first training run, look at what happened for **Apple iPhone 15 128G
 ```
 This is called **Near-Duplicate Dominance** — TF-IDF loves recommending 4 storage variants of the exact same product!
 
-**The Senior Fix (Diversity Re-Ranking):**  
-When picking the Top-12 recommendations, we check each candidate's **product family key** (e.g., `apple + iphone 15`). We allow **at most 1 sibling edition** from the same product family, so the remaining slots showcase **true alternatives & "Frequently Bought Together" cross-category items**!
+**The Senior Fix (Diversity Re-Ranking — Live in `train_recommender.py`):**  
+When picking the Top-12 recommendations, `extract_product_family()` normalizes each product name into a family key (stripping storage/size/edition words like `128GB`, `1TB`, `Creator Bundle`, `Unlocked`, `Edition`) and caps each family to **max 1 slot** (while excluding the source product's own sibling editions).
+
+**Verified Live Result on `Apple iPhone 15 128GB Unlocked` (After Diversity Re-Ranking):**
+```text
+#1 [6]   Samsung Galaxy S24+ 128GB Unlocked      | Hybrid=0.257 (Content=0.337, CoBuy=0.158) | Frequently bought together & similar specs
+#2 [11]  Google Pixel 9 128GB Unlocked           | Hybrid=0.248 (Content=0.321, CoBuy=0.158) | Frequently bought together & similar specs
+#3 [21]  Xiaomi 14 Ultra Leica 128GB Unlocked    | Hybrid=0.214 (Content=0.288, CoBuy=0.125) | Frequently bought together & similar specs
+#4 [17]  OnePlus 12R 5G 256GB Unlocked           | Hybrid=0.185 (Content=0.193, CoBuy=0.177) | Frequently bought together
+#5 [501] MacBook Pro 16" M3 Max - Space Black    | Hybrid=0.108 (Content=0.196, CoBuy=0.000) | Similar product match
+```
 
 ---
 
@@ -196,60 +205,190 @@ ml-service\.venv\Scripts\python.exe ml-service\train_recommender.py
 
 ---
 
-## 4. The Next 2 Steps (What We Build Next)
+## 4. Complete File Map (Stages 2 & 3)
 
-### Next Step 1 (Stage 3): Diversity Re-Ranking + FastAPI Service + Laravel Integration
+### Python ML Microservice (`ml-service/`)
+| File | Responsibility |
+|---|---|
+| `ml-service/config.py` | Loads `ml-service/.env` (falls back to `backend/.env`), MySQL connection helper, `CONTENT_WEIGHT` (`0.55`), `COPURCHASE_WEIGHT` (`0.45`). |
+| `ml-service/train_recommender.py` | Trains TF-IDF Content + Item-Item Co-Purchase + **Diversity Re-Ranking** (`extract_product_family`), writes `artifacts/recommender.joblib` & `artifacts/recommender_metrics.json`. |
+| `ml-service/main.py` | FastAPI microservice on `:8001` with thread-safe in-memory `RecommenderStore` and hot-reload (`GET /health`, `GET /metrics`, `GET /recommend/{product_id}`, `POST /retrain`). |
+| `ml-service/requirements.txt` | Pinned Python dependencies (`pandas`, `numpy`, `scikit-learn`, `scipy`, `joblib`, `pymysql`, `python-dotenv`, `fastapi`, `uvicorn`). |
+
+### Laravel Backend (`backend/`)
+| File | Responsibility |
+|---|---|
+| `backend/config/services.php` | `services.ml_service` config (`url`, `timeout`, `cache_ttl`, `enabled`). |
+| `backend/app/Services/ML/RecommendationService.php` | HTTP client with `1.5s` timeout, `Cache` (caches only valid non-empty ML responses — never caches outages), `health()`, and `retrain()`. |
+| `backend/app/Repositories/Eloquent/API/ApiProductRepository.php` | `getRelatedProducts()` calls `RecommendationService` first, preserves ML rank order, attaches `ml_recommendation` metadata, backfills unpublished items, and falls back to SQL if FastAPI is offline. |
+| `backend/app/Http/Resources/Product/ProductResource.php` | Conditionally exposes `'recommendation'` (`hybrid_score`, `content_score`, `copurchase_score`, `match_pct`, `reason`, `source`) on related-product responses. |
+
+---
+
+## 5. Step-by-Step Runbook: Setup, Start & Test
+
+### Step 1 — Prerequisites & Environment Variables
+1. Make sure **MySQL** (XAMPP) is running on `127.0.0.1:3306` with database `pwa-ecommrce` seeded.
+2. *(Optional)* In `backend/.env`, you can customize the ML service settings (these defaults already work out of the box):
+   ```env
+   ML_SERVICE_URL=http://127.0.0.1:8001
+   ML_SERVICE_TIMEOUT=1.5
+   ML_RECOMMENDATION_CACHE_TTL=900
+   ML_RECOMMENDATION_ENABLED=true
+   ```
+3. *(First-time Python setup only — already done in `.venv/`):*
+   ```powershell
+   cd e:\PWA-Ecommerce-App\ml-service
+   python -m venv .venv
+   .\.venv\Scripts\pip.exe install -r requirements.txt
+   ```
+
+---
+
+### Step 2 — Train (or Re-Train) the ML Model
+Run this whenever you add new products or want the model to learn from fresh orders:
+```powershell
+cd e:\PWA-Ecommerce-App
+ml-service\.venv\Scripts\python.exe ml-service\train_recommender.py
+```
+**What to verify in the console output:**
+- `Loaded 552 products and 5038 clean order_items.`
+- `TF-IDF vocabulary size: 6000 features (unigrams + bigrams).`
+- `Co-purchase matrix built from 1680 multi-item orders`
+- `Coverage: 99.1% of products have co-purchase signal`
+- `Artifact saved: ...\ml-service\artifacts\recommender.joblib`
+
+---
+
+### Step 3 — Start the FastAPI ML Microservice (Terminal 1)
+```powershell
+cd e:\PWA-Ecommerce-App\ml-service
+.\.venv\Scripts\uvicorn.exe main:app --host 127.0.0.1 --port 8001 --reload
+```
+- Interactive Swagger API Docs will be live at: **http://127.0.0.1:8001/docs**
+
+---
+
+### Step 4 — Start Laravel Backend (Terminal 2)
+```powershell
+cd e:\PWA-Ecommerce-App\backend
+php artisan serve
+```
+*(Or use your XAMPP Apache / Laragon URL if you run Laravel via Apache.)*
+
+---
+
+### Step 5 — Test Every Endpoint (Copy-Paste PowerShell Commands)
+
+#### A. Test FastAPI Health Check
+```powershell
+Invoke-RestMethod http://127.0.0.1:8001/health | ConvertTo-Json
+```
+Expected:
+```json
+{
+  "status": "ok",
+  "model_loaded": true,
+  "trained_at": "2026-11-28T17:27:03.215915+00:00",
+  "catalog_products": 552,
+  "copurchase_coverage_pct": 99.1,
+  "diversity_reranking": true
+}
+```
+
+#### B. Test FastAPI Training Metrics
+```powershell
+Invoke-RestMethod http://127.0.0.1:8001/metrics | ConvertTo-Json -Depth 4
+```
+
+#### C. Test FastAPI Recommendations for Product #1 (Apple iPhone 15)
+```powershell
+Invoke-RestMethod "http://127.0.0.1:8001/recommend/1?limit=5" | ConvertTo-Json -Depth 5
+```
+Expected: 5 distinct products (`Samsung Galaxy S24+`, `Google Pixel 9`, `Xiaomi 14 Ultra`, `OnePlus 12R 5G`, `MacBook Pro 16"`) with `hybrid_score`, `content_score`, `copurchase_score`, `match_pct`, and `reason`.
+
+#### D. Test Live Hot-Reload Retraining via HTTP (No Restart Needed!)
+```powershell
+Invoke-RestMethod -Method Post http://127.0.0.1:8001/retrain | ConvertTo-Json -Depth 4
+```
+Expected: `"status": "retrained"` + `"elapsed_ms"` + updated `"metrics"` — the running FastAPI server swaps the model in memory atomically!
+
+#### E. Test End-to-End Laravel API (`/api/related-products/{id}`)
+```powershell
+Invoke-RestMethod "http://127.0.0.1:8000/api/related-products/1" | ConvertTo-Json -Depth 5
+```
+**What to check in the Laravel JSON response:**
+- Each product inside `data.related_products` includes a `recommendation` object:
+  ```json
+  "recommendation": {
+    "hybrid_score": 0.2566,
+    "content_score": 0.3372,
+    "copurchase_score": 0.1581,
+    "match_pct": 26,
+    "reason": "Frequently bought together & similar specs",
+    "source": "ml_hybrid"
+  }
+  ```
+
+#### F. Test Resilient SQL Fallback (Prove Zero Downtime!)
+1. Stop FastAPI (`Ctrl+C` in Terminal 1).
+2. Clear Laravel cache so you don't hit the 15-minute cached ML result:
+   ```powershell
+   # Or test with a different product ID you haven't queried yet, e.g. product 25:
+   Invoke-RestMethod "http://127.0.0.1:8000/api/related-products/25" | ConvertTo-Json -Depth 4
+   ```
+3. **Expected:** Laravel still returns **HTTP 200 OK** with 6 same-category published products (without the `recommendation` object) and logs a single warning in `backend/storage/logs/laravel.log` (`ML RecommendationService unavailable, falling back to SQL.`).
+4. Start FastAPI again — because `RecommendationService` **never caches failures**, the very next request immediately switches back to ML recommendations!
+
+---
+
+## 6. Troubleshooting Quick Reference
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| `GET /health` returns `"status": "model_missing"` | `recommender.joblib` hasn't been generated yet | Run `ml-service\.venv\Scripts\python.exe ml-service\train_recommender.py` or `POST /retrain`. |
+| Laravel returns products **without** `recommendation` field | FastAPI isn't running on `:8001`, or `ML_RECOMMENDATION_ENABLED=false` | Start `uvicorn main:app --port 8001` and verify `http://127.0.0.1:8001/health`. |
+| Old recommendations still show after `POST /retrain` | Laravel cached the previous response (`ML_RECOMMENDATION_CACHE_TTL=900`s) | Wait for TTL expiry or flush cache (`Cache::forget("ml:recs:product:{$id}:limit:6")`). |
+| `train_recommender.py` fails to connect to MySQL | XAMPP MySQL is stopped or `.env` credentials differ | Start MySQL in XAMPP and verify `DB_HOST`/`DB_DATABASE` in `backend/.env`. |
+| Brand-new product returns `404` from FastAPI | Product was added to MySQL after the last training run | Laravel automatically falls back to SQL until you run `POST /retrain`. |
+
+---
+
+## 7. Upcoming Stages (Stages 4 & 5)
 
 ```mermaid
 sequenceDiagram
     participant React as React Storefront
     participant Laravel as Laravel API (ApiProductRepository)
-    participant Redis as Redis / Cache (TTL 10 min)
+    participant Cache as Cache (TTL 15 min)
     participant ML as FastAPI ML Service (:8001)
 
-    React->>Laravel: GET /api/products/{id}/related
-    Laravel->>Redis: Check cache ml:rec:product:{id}
+    React->>Laravel: GET /api/related-products/{id}
+    Laravel->>Cache: Check cache ml:recs:product:{id}:limit:6
     alt Cache Hit
-        Redis-->>Laravel: Return cached recommendations (2ms)
+        Cache-->>Laravel: Return cached ML recs (2ms)
     else Cache Miss
         Laravel->>ML: GET http://127.0.0.1:8001/recommend/{id}?limit=6 (timeout 1.5s)
         alt ML Service Healthy
-            ML-->>Laravel: Product IDs + hybrid_score + content_score + copurchase_score + reason
-            Laravel->>Redis: Cache for 10 minutes
+            ML-->>Laravel: Product IDs + hybrid_score + content_score + copurchase_score + match_pct + reason
+            Laravel->>Cache: Cache for 15 minutes
         else ML Service Down / Timeout
             Laravel->>Laravel: Automatic SQL Fallback (same category)
         end
     end
-    Laravel-->>React: JSON Products + ml_meta (scores & reason badge)
+    Laravel-->>React: JSON Products + recommendation (scores & reason badge)
 ```
 
-What we will build in **Step 1**:
-1. **Upgrade `ml-service/train_recommender.py`** with **Diversity Re-Ranking** (cap sibling editions of the same product family to max 1 slot, so recommendations look like Amazon/Noon).
-2. **Create `ml-service/main.py` (FastAPI on port `8001`)** with 3 clean endpoints:
-   - `GET /health` — verifies model artifact is loaded + shows metrics.
-   - `GET /recommend/{product_id}?limit=6` — returns Top-K recommended product IDs with `hybrid_score`, `content_score`, `copurchase_score`, and `reason`.
-   - `POST /retrain` — triggers fresh training on the latest MySQL data and hot-reloads the model in memory!
-3. **Create Laravel `App\Services\ML\RecommendationService`** + wire it into `ApiProductRepository::getRelatedProducts()`:
-   - Calls FastAPI with a strict `1.5s` timeout.
-   - Caches responses per product ID (`Cache::remember`).
-   - Hydrates full Eloquent `Product` models in ML rank order and attaches `ml_score` / `ml_reason`.
-   - **Graceful Fallback:** If FastAPI is stopped, seamlessly falls back to the existing SQL query — zero downtime!
-
----
-
-### Next Step 2 (Stage 4 & 5): Admin ML Inspector (Chart.js) + React Storefront Badges
-
-What we will build in **Step 2**:
-1. **Admin ML Recommender Inspector Page (Laravel Blade + Chart.js):**
+1. **Stage 4 — Admin ML Recommender Inspector (Laravel Blade + Chart.js):**
    - Pick any product from a dropdown in the Admin Panel.
    - Displays a **Chart.js Stacked Horizontal Bar Chart** showing **Content Score (Blue)** vs **Co-Purchase Score (Green)** for each of the Top-6 recommendations — visually proving *why* the ML model recommended each item!
-   - Shows model health KPIs (`552 products`, `1,680 orders`, `99.1% coverage`, `Last Trained` timestamp) + a **"Retrain Model Now"** button.
-2. **React Storefront (`EnhancedSuggestedProduct.jsx`):**
-   - Displays clean recommendation pills on each suggested product card (e.g., `94% Match`, `Frequently Bought Together`, `Similar Specs`) powered directly by the ML metadata from Laravel.
+   - Shows model health KPIs (`552 products`, `1,680 orders`, `99.1% coverage`, `Last Trained` timestamp) + a **"Retrain Model Now"** button (`POST /retrain`).
+2. **Stage 5 — React Storefront (`EnhancedSuggestedProduct.jsx`):**
+   - Displays clean recommendation pills on each suggested product card (e.g., `Frequently Bought Together`, `Match %`, `Similar Specs`) powered directly by `product.recommendation` from Laravel.
 
 ---
 
-## 5. Senior Interview Cheat Sheet (How to Explain This Feature)
+## 8. Senior Interview Cheat Sheet (How to Explain This Feature)
 
 1. **"Why did you use a Hybrid model instead of pure Collaborative Filtering?"**  
    *Answer:* Pure Collaborative Filtering suffers from the **cold-start problem** — newly added products have zero orders and get zero recommendations. Blending TF-IDF content similarity (`0.55`) with item-item co-purchase similarity (`0.45`) guarantees accurate recommendations on day 1 and gets smarter as orders accumulate.
