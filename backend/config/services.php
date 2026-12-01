@@ -56,4 +56,16 @@ return [
         'webhook_secret' => env('MYFATOORAH_WEBHOOK_SECRET'),
     ],
 
+    /*
+    |--------------------------------------------------------------------------
+    | Python FastAPI ML Microservice (Hybrid Recommender & Fraud Scoring)
+    |--------------------------------------------------------------------------
+    */
+    'ml_service' => [
+        'url' => rtrim((string) env('ML_SERVICE_URL', 'http://127.0.0.1:8001'), '/'),
+        'timeout' => (float) env('ML_SERVICE_TIMEOUT', 1.5),
+        'cache_ttl' => (int) env('ML_RECOMMENDATION_CACHE_TTL', 900),
+        'enabled' => (bool) env('ML_RECOMMENDATION_ENABLED', true),
+    ],
+
 ];

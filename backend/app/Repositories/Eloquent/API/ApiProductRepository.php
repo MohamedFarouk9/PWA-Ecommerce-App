@@ -5,6 +5,7 @@ use App\Models\Product;
 use App\Models\ProductCategory;
 use App\Models\Section;
 use App\Repositories\Contracts\API\ApiProductRepositoryInterface;
+use App\Services\ML\RecommendationService;
 use App\Services\Search\ElasticsearchService;
 use Illuminate\Support\Facades\Cache;
 
@@ -12,11 +13,16 @@ class ApiProductRepository implements ApiProductRepositoryInterface
 {
     protected $model;
     protected ?ElasticsearchService $elasticsearchService;
+    protected ?RecommendationService $recommendationService;
 
-    public function __construct(Product $model, ?ElasticsearchService $elasticsearchService = null)
-    {
+    public function __construct(
+        Product $model,
+        ?ElasticsearchService $elasticsearchService = null,
+        ?RecommendationService $recommendationService = null
+    ) {
         $this->model = $model;
         $this->elasticsearchService = $elasticsearchService;
+        $this->recommendationService = $recommendationService;
     }
 
     /**
@@ -258,8 +264,9 @@ public function getBySectionName($sectionName, $limit = 10)
     }
 
     /**
-     * Get related products
-     * NO CACHE - Unique per product
+     * Get related products using the Hybrid ML Recommendation Engine
+     * (TF-IDF Content + Item-Item Co-Purchase + Diversity Re-Ranking),
+     * with automatic resilient fallback to same-category SQL query.
      */
     public function getRelatedProducts($productId, $limit = 6)
     {
@@ -269,13 +276,70 @@ public function getBySectionName($sectionName, $limit = 10)
             return collect();
         }
 
+        $mlRecs = $this->recommendationService?->getRecommendations((int) $productId, (int) $limit);
+
+        if (is_array($mlRecs) && !empty($mlRecs)) {
+            $metaById = [];
+            $orderedIds = [];
+            foreach ($mlRecs as $rec) {
+                $id = (int) ($rec['product_id'] ?? 0);
+                if ($id > 0 && $id !== (int) $productId) {
+                    $orderedIds[] = $id;
+                    $metaById[$id] = [
+                        'hybrid_score' => $rec['hybrid_score'] ?? 0,
+                        'content_score' => $rec['content_score'] ?? 0,
+                        'copurchase_score' => $rec['copurchase_score'] ?? 0,
+                        'match_pct' => $rec['match_pct'] ?? 0,
+                        'reason' => $rec['reason'] ?? 'Similar product match',
+                        'source' => 'ml_hybrid',
+                    ];
+                }
+            }
+
+            if (!empty($orderedIds)) {
+                $idRank = array_flip($orderedIds);
+                $mlProducts = $this->model
+                    ->whereIn('id', $orderedIds)
+                    ->whereHas('status', function ($q) {
+                        $q->where('name', 'published');
+                    })
+                    ->with(['category', 'tags', 'productVariants.productAttribute', 'images', 'status'])
+                    ->get()
+                    ->sortBy(fn ($p) => $idRank[$p->id] ?? 9999)
+                    ->values()
+                    ->map(function ($p) use ($metaById) {
+                        $p->setAttribute('ml_recommendation', $metaById[$p->id] ?? null);
+                        return $p;
+                    });
+
+                if ($mlProducts->count() >= $limit) {
+                    return $mlProducts->take($limit)->values();
+                }
+
+                // Backfill remaining slots from same category if any trained item was unpublished
+                $excludeIds = array_merge([(int) $productId], $mlProducts->pluck('id')->all());
+                $backfill = $this->model
+                    ->where('product_category_id', $product->product_category_id)
+                    ->whereNotIn('id', $excludeIds)
+                    ->whereHas('status', function ($q) {
+                        $q->where('name', 'published');
+                    })
+                    ->with(['category', 'tags', 'productVariants.productAttribute', 'images', 'status'])
+                    ->limit($limit - $mlProducts->count())
+                    ->get();
+
+                return $mlProducts->concat($backfill)->values();
+            }
+        }
+
+        // Resilient SQL fallback when ML microservice is offline or product is brand-new
         return $this->model
-        ->where('product_category_id', $product->product_category_id)
+            ->where('product_category_id', $product->product_category_id)
             ->where('id', '!=', $productId)
             ->whereHas('status', function ($q) {
                 $q->where('name', 'published');
             })
-            ->with(['category', 'productVariants.productAttribute'])
+            ->with(['category', 'tags', 'productVariants.productAttribute', 'images', 'status'])
             ->limit($limit)
             ->get();
     }

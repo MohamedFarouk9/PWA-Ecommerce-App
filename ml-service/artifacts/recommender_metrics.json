@@ -1,0 +1,17 @@
+{
+  "trained_at": "2026-11-28T17:27:03.215915+00:00",
+  "model_type": "Hybrid (TF-IDF Content-Based + Item-Item Co-Purchase Collaborative Filtering + Diversity Re-Ranking)",
+  "diversity_reranking": true,
+  "diversity_filtered_duplicates": 10628,
+  "weights": {
+    "content": 0.55,
+    "copurchase": 0.45
+  },
+  "catalog_products": 552,
+  "tfidf_vocabulary_size": 6000,
+  "multi_item_orders_used": 1680,
+  "order_items_used": 5038,
+  "products_with_copurchase_signal": 547,
+  "copurchase_coverage_pct": 99.1,
+  "avg_top1_hybrid_score": 0.2007
+}

@@ -188,6 +188,12 @@ class ProductResource extends JsonResource
             // Reviews (detailed customer feedback)
             'reviews' => ReviewsResource::collection($this->whenLoaded('reviews')),
 
+            // ML Recommendation metadata (present on /related-products when served by ML engine)
+            'recommendation' => $this->when(
+                isset($this->ml_recommendation) && is_array($this->ml_recommendation),
+                fn () => $this->ml_recommendation
+            ),
+
             // Timestamps
             'created_at' => $this->created_at?->diffForHumans(),
             'updated_at' => $this->updated_at?->diffForHumans(),
