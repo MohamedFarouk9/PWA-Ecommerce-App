@@ -313,9 +313,9 @@ Invoke-RestMethod -Method Post http://127.0.0.1:8001/retrain | ConvertTo-Json -D
 ```
 Expected: `"status": "retrained"` + `"elapsed_ms"` + updated `"metrics"` — the running FastAPI server swaps the model in memory atomically!
 
-#### E. Test End-to-End Laravel API (`/api/related-products/{id}`)
+#### E. Test End-to-End Laravel API (`/api/related-product/{id}`)
 ```powershell
-Invoke-RestMethod "http://127.0.0.1:8000/api/related-products/1" | ConvertTo-Json -Depth 5
+Invoke-RestMethod "http://127.0.0.1:8000/api/related-product/1" | ConvertTo-Json -Depth 5
 ```
 **What to check in the Laravel JSON response:**
 - Each product inside `data.related_products` includes a `recommendation` object:
@@ -335,7 +335,7 @@ Invoke-RestMethod "http://127.0.0.1:8000/api/related-products/1" | ConvertTo-Jso
 2. Clear Laravel cache so you don't hit the 15-minute cached ML result:
    ```powershell
    # Or test with a different product ID you haven't queried yet, e.g. product 25:
-   Invoke-RestMethod "http://127.0.0.1:8000/api/related-products/25" | ConvertTo-Json -Depth 4
+   Invoke-RestMethod "http://127.0.0.1:8000/api/related-product/25" | ConvertTo-Json -Depth 4
    ```
 3. **Expected:** Laravel still returns **HTTP 200 OK** with 6 same-category published products (without the `recommendation` object) and logs a single warning in `backend/storage/logs/laravel.log` (`ML RecommendationService unavailable, falling back to SQL.`).
 4. Start FastAPI again — because `RecommendationService` **never caches failures**, the very next request immediately switches back to ML recommendations!
@@ -363,7 +363,7 @@ sequenceDiagram
     participant Cache as Cache (TTL 15 min)
     participant ML as FastAPI ML Service (:8001)
 
-    React->>Laravel: GET /api/related-products/{id}
+    React->>Laravel: GET /api/related-product/{id}
     Laravel->>Cache: Check cache ml:recs:product:{id}:limit:6
     alt Cache Hit
         Cache-->>Laravel: Return cached ML recs (2ms)

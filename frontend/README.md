@@ -1,92 +1,169 @@
-# Getting Started with Create React App
+# ShopPulse Frontend — React 18 Progressive Web App
 
-This project was bootstrapped with [Create React App](https://github.com/facebook/create-react-app).
+The customer-facing storefront for ShopPulse: an installable, offline-capable React PWA that consumes the Laravel REST API.
+
+---
+
+## Table of Contents
+
+- [Features](#features)
+- [Tech Stack](#tech-stack)
+- [Project Structure](#project-structure)
+- [Getting Started](#getting-started)
+- [Environment Variables](#environment-variables)
+- [Available Scripts](#available-scripts)
+- [Architecture Notes](#architecture-notes)
+- [Progressive Web App](#progressive-web-app)
+- [Docker](#docker)
+- [Troubleshooting](#troubleshooting)
+
+---
+
+## Features
+
+- **Catalog browsing** — homepage sections, sliders, categories, subcategories, and product details with image galleries, specifications, variants, and ratings
+- **Search** — full-text product search backed by Elasticsearch
+- **Recommendations** — "You may also like" products ranked by the ML recommendation engine
+- **Cart & Checkout** — persistent cart, coupon codes, and multi-gateway payments (Stripe, Paymob, MyFatoorah)
+- **Accounts** — registration, login, password reset, profile, and order history with invoices
+- **Notifications** — in-app user notifications
+- **PWA** — installable on mobile and desktop with offline app-shell caching
+- **Responsive UI** — mobile-first layouts with smooth Framer Motion transitions
+
+---
+
+## Tech Stack
+
+| Concern | Library |
+|---|---|
+| UI | React 18 |
+| Routing | React Router 6 (with protected routes) |
+| Server state | React Query 3 |
+| Client state | Context API (`AuthContext`, `CartContext`) |
+| HTTP | Axios (shared `apiClient` with token injection) |
+| Styling | Bootstrap 5, React-Bootstrap, Animate.css |
+| Motion | Framer Motion |
+| UX | React Loading Skeleton, React Toastify, React Slick |
+| Tooling | Create React App (`react-scripts` 5), Jest & React Testing Library |
+
+---
+
+## Project Structure
+
+```text
+frontend/
+├── public/
+│   ├── manifest.json               # PWA manifest (name, icons, theme)
+│   ├── service-worker.js           # Offline caching strategy
+│   └── icons/
+└── src/
+    ├── assets/                     # CSS and images
+    ├── components/                 # Feature components
+    │   ├── Auth/  Cart/  categories/  common/  content/
+    │   ├── home/  ProductDetails/  Products/  profile/  ui/  Admin/
+    ├── hooks/                      # useProducts, useCategories, useSliders, useSiteContent, useSiteSettings
+    ├── layouts/                    # ResponsiveLayout
+    ├── pages/                      # HomePage, ProductDetailsPage, SearchPage, OrdersPage, ProfilePage, AdminDashboardPage
+    ├── routes/                     # AppRoutes, ProtectedAuthRoute
+    ├── services/                   # apiClient, productService, categoryService, sliderService
+    ├── toast-messages/             # Centralised toast helpers
+    ├── utils/                      # AppURL, AuthContext, CartContext, htmlParser
+    ├── validation/                 # Form validation rules
+    ├── serviceWorkerRegistration.js
+    ├── App.js
+    └── index.js
+```
+
+See [ARCHITECTURE.md](ARCHITECTURE.md) for a deeper walkthrough of data flow and component design.
+
+---
+
+## Getting Started
+
+### Prerequisites
+
+- Node.js **20+** and npm
+- The ShopPulse backend running at `http://127.0.0.1:8000` (see [backend/README.md](../backend/README.md))
+
+### Installation
+
+```bash
+cd frontend
+cp .env.example .env
+npm install --legacy-peer-deps
+npm start
+```
+
+The app opens at **http://localhost:3000**.
+
+---
+
+## Environment Variables
+
+| Variable | Default | Description |
+|---|---|---|
+| `REACT_APP_API_BASE_URL` | `http://localhost:8000` | Base URL of the Laravel API |
+
+> [!NOTE]
+> Create React App embeds `REACT_APP_*` variables at **build time**. Restart `npm start` or rebuild after changing them.
+
+---
 
 ## Available Scripts
 
-In the project directory, you can run:
+| Command | Description |
+|---|---|
+| `npm start` | Start the development server with hot reload (clears the Babel cache first) |
+| `npm test` | Run tests in interactive watch mode |
+| `npm run build` | Create an optimized production build in `build/` |
 
-### `npm start`
+---
 
-Runs the app in the development mode.\
-Open [http://localhost:3000](http://localhost:3000) to view it in your browser.
+## Architecture Notes
 
-The page will reload when you make changes.\
-You may also see any lint errors in the console.
+- **API layer** — all HTTP calls go through `services/apiClient.js`, which applies the base URL and attaches the auth token. Domain services (`productService`, `categoryService`, `sliderService`) wrap individual endpoints.
+- **Server state** — custom hooks (`useProducts`, `useCategories`, …) use React Query for caching, background refetching, and loading/error states.
+- **Client state** — `AuthContext` manages the session; `CartContext` manages the cart and keeps it in sync with the API.
+- **Routing** — `routes/AppRoutes.jsx` defines all routes; `ProtectedAuthRoute` guards authenticated pages.
+- **Endpoints** — API paths are centralised in `utils/AppURL.jsx`.
 
-### `npm test`
+---
 
-Launches the test runner in the interactive watch mode.\
-See the section about [running tests](https://facebook.github.io/create-react-app/docs/running-tests) for more information.
+## Progressive Web App
 
-### `npm run build`
+- `public/manifest.json` defines the app name, icons, and theme so the storefront can be installed on the home screen.
+- `public/service-worker.js` caches the app shell and static assets for offline use.
+- `src/serviceWorkerRegistration.js` registers the worker in production builds.
 
-Builds the app for production to the `build` folder.\
-It correctly bundles React in production mode and optimizes the build for the best performance.
+To test PWA behaviour locally, run a production build and serve it:
 
-The build is minified and the filenames include the hashes.\
-Your app is ready to be deployed!
+```bash
+npm run build
+npx serve -s build
+```
 
-See the section about [deployment](https://facebook.github.io/create-react-app/docs/deployment) for more information.
+Then use Chrome DevTools → **Application** → **Service Workers / Manifest** and Lighthouse.
 
-### `npm run eject`
+---
 
-**Note: this is a one-way operation. Once you `eject`, you can't go back!**
+## Docker
 
-If you aren't satisfied with the build tool and configuration choices, you can `eject` at any time. This command will remove the single build dependency from your project.
+A multi-stage `Dockerfile` builds the app with Node 20 and serves it via Nginx on port `3000`, with SPA fallback routing.
 
-Instead, it will copy all the configuration files and the transitive dependencies (webpack, Babel, ESLint, etc) right into your project so you have full control over them. All of the commands except `eject` will still work, but they will point to the copied scripts so you can tweak them. At this point you're on your own.
+```bash
+docker build -t shoppulse-frontend .
+docker run -p 3000:3000 shoppulse-frontend
+```
 
-You don't have to ever use `eject`. The curated feature set is suitable for small and middle deployments, and you shouldn't feel obligated to use this feature. However we understand that this tool wouldn't be useful if you couldn't customize it when you are ready for it.
+Or start the full stack from the repository root with `docker compose up -d --build`.
 
-## Learn More
+---
 
-You can learn more in the [Create React App documentation](https://facebook.github.io/create-react-app/docs/getting-started).
+## Troubleshooting
 
-To learn React, check out the [React documentation](https://reactjs.org/).
-
-### Code Splitting
-
-This section has moved here: [https://facebook.github.io/create-react-app/docs/code-splitting](https://facebook.github.io/create-react-app/docs/code-splitting)
-
-### Analyzing the Bundle Size
-
-This section has moved here: [https://facebook.github.io/create-react-app/docs/analyzing-the-bundle-size](https://facebook.github.io/create-react-app/docs/analyzing-the-bundle-size)
-
-### Making a Progressive Web App
-
-This section has moved here: [https://facebook.github.io/create-react-app/docs/making-a-progressive-web-app](https://facebook.github.io/create-react-app/docs/making-a-progressive-web-app)
-
-### Advanced Configuration
-
-This section has moved here: [https://facebook.github.io/create-react-app/docs/advanced-configuration](https://facebook.github.io/create-react-app/docs/advanced-configuration)
-
-### Deployment
-
-This section has moved here: [https://facebook.github.io/create-react-app/docs/deployment](https://facebook.github.io/create-react-app/docs/deployment)
-
-### `npm run build` fails to minify
-
-This section has moved here: [https://facebook.github.io/create-react-app/docs/troubleshooting#npm-run-build-fails-to-minify](https://facebook.github.io/create-react-app/docs/troubleshooting#npm-run-build-fails-to-minify)
-
-
-### framer-motion
-<!-- import { Routes, Route, useLocation } from "react-router-dom";
-import { AnimatePresence } from "framer-motion";
-import Home from "./Home";
-import About from "./About";
-
-function App() {
-  const location = useLocation();
-
-  return (
-    <AnimatePresence exitBeforeEnter>
-      <Routes location={location} key={location.pathname}>
-        <Route path="/" element={<Home />} />
-        <Route path="/about" element={<About />} />
-      </Routes>
-    </AnimatePresence>
-  );
-}
-
-export default App; -->
+| Issue | Resolution |
+|---|---|
+| Network / CORS errors | Confirm the backend is running and `REACT_APP_API_BASE_URL` points to it. |
+| Stale UI after deploy | The service worker may be serving cached assets — hard-reload or unregister it in DevTools. |
+| Dependency conflicts on install | Use `npm install --legacy-peer-deps`. |
+| Env changes not applied | Restart `npm start` (variables are embedded at build time). |
